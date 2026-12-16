@@ -4,31 +4,34 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Data\Geolocation;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class GeolocationCondition extends TargetingCondition
+final class GeolocationCondition implements TargetingCondition
 {
     const TYPE = "GEOLOCATION";
 
-    private ?string $country;
+    private string $country;
     private ?string $region;
     private ?string $city;
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData);
-        $this->country = $conditionData->country ?? null;
-        $this->region = $conditionData->region ?? null;
-        $this->city = $conditionData->city ?? null;
+        $this->country = JsonHelper::getString($json, "country");
+        $this->region = JsonHelper::optString($json, "region");
+        $this->city = JsonHelper::optString($json, "city");
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (!($data instanceof Geolocation)) {
-            return false;
+        $geolocation = $data->getVisitor()->getGeolocation();
+        if ($geolocation === null) {
+            return TargetingResult::NOT_TARGETED;
         }
-        return (($this->country != null) && (strcasecmp($this->country, $data->getCountry() ?? "") === 0)) &&
-            (($this->region == null) || (strcasecmp($this->region, $data->getRegion() ?? "") === 0)) &&
-            (($this->city == null) || (strcasecmp($this->city, $data->getCity() ?? "") === 0));
+        $targeting = (strcasecmp($this->country, $geolocation->getCountry()) === 0) &&
+            (($this->region === null) || (strcasecmp($this->region, $geolocation->getRegion() ?? "") === 0)) &&
+            (($this->city === null) || (strcasecmp($this->city, $geolocation->getCity() ?? "") === 0));
+        return TargetingResult::of($targeting);
     }
 }

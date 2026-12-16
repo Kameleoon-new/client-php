@@ -5,22 +5,23 @@ declare(strict_types=1);
 namespace Kameleoon\Targeting\Condition;
 
 use Kameleoon\Data\VisitorVisits;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class VisitNumberTotalCondition extends NumberCondition
+final class VisitNumberTotalCondition extends NumberCondition
 {
     const TYPE = "VISITS";
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, $conditionData->visitCount ?? null);
+        parent::__construct($json, JsonHelper::getUInt($json, "visitCount"));
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        $visitorVisits = null;
-        if (!VisitorVisits::tryGetVisitorVisits($data, $visitorVisits) || ($this->conditionValue === null)) {
-            return false;
-        }
-        return $this->checkTargeting(count($visitorVisits->getPrevVisits()) + 1); // +1 for current visit
+        // +1 for the current visit
+        $prevVisits = VisitorVisits::getVisitorVisits($data->getVisitor()->getVisitorVisits())->getPrevVisits();
+        return TargetingResult::of($this->checkTargeting(count($prevVisits) + 1));
     }
 }

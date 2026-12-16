@@ -1,8 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Kameleoon\Targeting;
 
-use Kameleoon\Logging\KameleoonLogger;
+use InvalidArgumentException;
+use Kameleoon\Helpers\JsonHelper;
 use Kameleoon\Targeting\Condition\BrowserCondition;
 use Kameleoon\Targeting\Condition\ConversionCondition;
 use Kameleoon\Targeting\Condition\CookieCondition;
@@ -23,94 +26,77 @@ use Kameleoon\Targeting\Condition\TargetFeatureFlagCondition;
 use Kameleoon\Targeting\Condition\TargetPersonalizationCondition;
 use Kameleoon\Targeting\Condition\TargetingCondition;
 use Kameleoon\Targeting\Condition\TimeElapsedSinceVisitCondition;
-use Kameleoon\Targeting\Condition\UnknownCondition;
 use Kameleoon\Targeting\Condition\VersionCondition;
 use Kameleoon\Targeting\Condition\VisitNumberTodayCondition;
 use Kameleoon\Targeting\Condition\VisitNumberTotalCondition;
 use Kameleoon\Targeting\Condition\VisitorCodeCondition;
 use Kameleoon\Targeting\Condition\VisitorNewReturnCondition;
 
-class TargetingConditionsFactory
+final class TargetingConditionsFactory
 {
-    public static function getCondition($conditionData): ?TargetingCondition
+    /**
+     * Creates a condition of a targeting tree.
+     *
+     * @throws \Throwable if the condition cannot be read: a field is missing or has a wrong JSON type, or the type,
+     *         an operator or a value of the condition is not supported
+     */
+    public static function fromJson(object $json): TargetingCondition
     {
-        switch ($conditionData->targetingType) {
+        $type = JsonHelper::getString($json, "targetingType");
+        switch ($type) {
             case CustomDatum::TYPE:
-                return new CustomDatum($conditionData);
-
+                return new CustomDatum($json);
             case TargetFeatureFlagCondition::TYPE:
-                return new TargetFeatureFlagCondition($conditionData);
-
+                return new TargetFeatureFlagCondition($json);
             case TargetExperimentCondition::TYPE:
-                return new TargetExperimentCondition($conditionData);
-
+                return new TargetExperimentCondition($json);
             case TargetPersonalizationCondition::TYPE:
-                return new TargetPersonalizationCondition($conditionData);
-
+                return new TargetPersonalizationCondition($json);
             case ExclusiveExperimentCondition::TYPE:
-                return new ExclusiveExperimentCondition($conditionData);
-
-            case VisitorCodeCondition::TYPE:
-                return new VisitorCodeCondition($conditionData);
-
-            case PageUrlCondition::TYPE:
-                return new PageUrlCondition($conditionData);
-
-            case PageTitleCondition::TYPE:
-                return new PageTitleCondition($conditionData);
-
-            case PageViewNumberCondition::TYPE:
-                return new PageViewNumberCondition($conditionData);
-
-            case PreviousPageCondition::TYPE:
-                return new PreviousPageCondition($conditionData);
-
-            case DeviceCondition::TYPE:
-                return new DeviceCondition($conditionData);
-
-            case VersionCondition::TYPE:
-                return new VersionCondition($conditionData);
-
+                return new ExclusiveExperimentCondition($json);
             case BrowserCondition::TYPE:
-                return new BrowserCondition($conditionData);
-
-            case ConversionCondition::TYPE:
-                return new ConversionCondition($conditionData);
-
+                return new BrowserCondition($json);
+            case DeviceCondition::TYPE:
+                return new DeviceCondition($json);
+            case VisitorCodeCondition::TYPE:
+                return new VisitorCodeCondition($json);
             case SdkLanguageCondition::TYPE:
-                return new SdkLanguageCondition($conditionData);
-
+                return new SdkLanguageCondition($json);
+            case PageTitleCondition::TYPE:
+                return new PageTitleCondition($json);
+            case PageUrlCondition::TYPE:
+                return new PageUrlCondition($json);
+            case PageViewNumberCondition::TYPE:
+                return new PageViewNumberCondition($json);
+            case PreviousPageCondition::TYPE:
+                return new PreviousPageCondition($json);
+            case ConversionCondition::TYPE:
+                return new ConversionCondition($json);
             case CookieCondition::TYPE:
-                return new CookieCondition($conditionData);
-
-            case GeolocationCondition::TYPE:
-                return new GeolocationCondition($conditionData);
-
+                return new CookieCondition($json);
             case OperatingSystemCondition::TYPE:
-                return new OperatingSystemCondition($conditionData);
-
+                return new OperatingSystemCondition($json);
+            case GeolocationCondition::TYPE:
+                return new GeolocationCondition($json);
             case SegmentCondition::TYPE:
-                return new SegmentCondition($conditionData);
-
-            case VisitNumberTotalCondition::TYPE:
-                return new VisitNumberTotalCondition($conditionData);
-
-            case VisitNumberTodayCondition::TYPE:
-                return new VisitNumberTodayCondition($conditionData);
-
-            case VisitorNewReturnCondition::TYPE:
-                return new VisitorNewReturnCondition($conditionData);
-
+                return new SegmentCondition($json);
             case TimeElapsedSinceVisitCondition::FIRST_VISIT_TYPE:
+                return new TimeElapsedSinceVisitCondition(true, $json);
             case TimeElapsedSinceVisitCondition::LAST_VISIT_TYPE:
-                return new TimeElapsedSinceVisitCondition($conditionData);
-
+                return new TimeElapsedSinceVisitCondition(false, $json);
+            case VisitNumberTotalCondition::TYPE:
+                return new VisitNumberTotalCondition($json);
+            case VisitNumberTodayCondition::TYPE:
+                return new VisitNumberTodayCondition($json);
+            case VisitorNewReturnCondition::TYPE:
+                return new VisitorNewReturnCondition($json);
             case KcsHeatRangeCondition::TYPE:
-                return new KcsHeatRangeCondition($conditionData);
-
+                return new KcsHeatRangeCondition($json);
+            case VersionCondition::TYPE:
+                return new VersionCondition($json);
             default:
-                KameleoonLogger::info("Unexpected TargetingConditionType: '%s'", $conditionData->targetingType);
-                return new UnknownCondition($conditionData);
+                // A targeting type which this SDK version does not know
+                throw new InvalidArgumentException("Unknown targeting type: '$type'");
         }
     }
 }

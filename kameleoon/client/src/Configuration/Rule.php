@@ -2,8 +2,6 @@
 
 namespace Kameleoon\Configuration;
 
-use Kameleoon\Targeting\TargetingSegment;
-
 class Rule
 {
     public const EXPERIMENTATION = "EXPERIMENTATION";
@@ -15,9 +13,10 @@ class Rule
     public Experiment $experiment;
     public $exposition;
     public ?int $respoolTime;
-    public ?TargetingSegment $segment;
+    // null if the rule has no segment: every visitor passes its targeting check
+    public ?int $segmentId = null;
 
-    public function __construct($rule, array $segments)
+    public function __construct($rule)
     {
         $this->id = $rule->id ?? 0;
         $this->order = $rule->order;
@@ -25,8 +24,8 @@ class Rule
         $this->experiment = new Experiment($rule);
         $this->exposition = $rule->exposition;
         $this->respoolTime = $rule->respoolTime;
-        $segmentId = $rule->segmentId ?? null;
-        $this->segment = ($segmentId !== null) ? $segments[$segmentId] ?? null : null;
+        // A missing segment is read as null
+        $this->segmentId = $rule->segmentId ?? null;
     }
 
     public function isTargetedDelivery(): bool

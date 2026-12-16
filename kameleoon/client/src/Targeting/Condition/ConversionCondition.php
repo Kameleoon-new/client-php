@@ -4,38 +4,34 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-class ConversionCondition extends VisitorScopeCondition
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
+
+final class ConversionCondition extends VisitorScopeCondition
 {
     const TYPE = "CONVERSIONS";
 
-    private int $goalId;
+    // null if a conversion of any goal matches
+    private ?int $goalId;
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, VisitorScopeCondition::VISIT_SCOPE_VISITOR);
-        $this->goalId = $conditionData->goalId ?? TargetingCondition::NON_EXISTENT_IDENTIFIER;
+        parent::__construct($json, VisitorScopeCondition::VISIT_SCOPE_VISITOR);
+        $this->goalId = JsonHelper::optUInt($json, "goalId");
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (!is_array($data)) {
-            return false;
-        }
-        $visitorVisits = $data["visitorVisits"] ?? null;
-        $conversions = $data["conversions"] ?? [];
-        if (!is_iterable($conversions)) {
-            return false;
-        }
-        $assignmentThreshold = $this->getAssignmentThresholdMillis($visitorVisits);
-        foreach ($conversions as $conversion) {
+        $threshold = $this->getAssignmentThresholdMillis($data);
+        foreach ($data->getVisitor()->getConversions() as $conversion) {
             if (
-                ($this->goalId === TargetingCondition::NON_EXISTENT_IDENTIFIER
-                    || $this->goalId === $conversion->getGoalId())
-                && $conversion->getAssignmentDateMillis() >= $assignmentThreshold
+                (($this->goalId === null) || ($this->goalId === $conversion->getGoalId()))
+                && ($conversion->getAssignmentDateMillis() >= $threshold)
             ) {
-                return true;
+                return TargetingResult::TARGETED;
             }
         }
-        return false;
+        return TargetingResult::NOT_TARGETED;
     }
 }

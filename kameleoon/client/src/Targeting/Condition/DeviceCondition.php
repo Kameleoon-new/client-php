@@ -5,21 +5,35 @@ declare(strict_types=1);
 namespace Kameleoon\Targeting\Condition;
 
 use Kameleoon\Data\Device;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class DeviceCondition extends TargetingCondition
+final class DeviceCondition implements TargetingCondition
 {
     const TYPE = "DEVICE_TYPE";
 
-    private string $deviceType;
+    private const DEVICE_TYPES = [Device::PHONE => true, Device::TABLET => true, Device::DESKTOP => true];
 
-    public function __construct($conditionData)
+    // null for a device which the SDK does not know: no visitor has it, so it does not match
+    private ?string $deviceType;
+
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData);
-        $this->deviceType = $conditionData->device ?? "";
+        $this->deviceType = self::parseDeviceType(JsonHelper::getString($json, "device"));
     }
 
-    public function check($data): bool
+    private static function parseDeviceType(string $raw): ?string
     {
-        return $data instanceof Device && $data->getType() == $this->deviceType;
+        return isset(self::DEVICE_TYPES[$raw]) ? $raw : null;
+    }
+
+    public function check(TargetingData $data): string
+    {
+        $device = $data->getVisitor()->getDevice();
+        if ($device === null) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        return TargetingResult::of(($this->deviceType !== null) && ($device->getType() === $this->deviceType));
     }
 }

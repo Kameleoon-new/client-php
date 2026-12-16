@@ -4,37 +4,34 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Data\Manager\PageViewVisit;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
 
-class PreviousPageCondition extends StringValueCondition
+final class PreviousPageCondition extends StringValueCondition
 {
     const TYPE = "PREVIOUS_PAGE";
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, $conditionData->url ?? "");
+        parent::__construct($json, JsonHelper::getString($json, "url"));
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (!is_array($data)) {
-            return false;
-        }
         $mostRecentVisit = null;
         $secondMostRecentVisit = null;
-        foreach ($data as $url => $visit) {
-            if (!($visit instanceof PageViewVisit)) {
-                continue;
-            }
-            $ts = $visit->getLastTimestamp();
-            if (($mostRecentVisit === null) || ($ts > $mostRecentVisit->getLastTimestamp())) {
+        foreach ($data->getVisitor()->getPageViewVisits() as $visit) {
+            if (($mostRecentVisit === null) || ($visit->getLastTimestamp() > $mostRecentVisit->getLastTimestamp())) {
                 $secondMostRecentVisit = $mostRecentVisit;
                 $mostRecentVisit = $visit;
-            } else if (($secondMostRecentVisit === null) || ($ts > $secondMostRecentVisit->getLastTimestamp())) {
+            } elseif (
+                ($secondMostRecentVisit === null)
+                || ($visit->getLastTimestamp() > $secondMostRecentVisit->getLastTimestamp())
+            ) {
                 $secondMostRecentVisit = $visit;
             }
         }
-        return ($secondMostRecentVisit !== null) &&
-            $this->checkTargeting($secondMostRecentVisit->getPageView()->getUrl());
+        $url = ($secondMostRecentVisit !== null) ? $secondMostRecentVisit->getPageView()->getUrl() : null;
+        return $this->checkTargeting($url);
     }
 }

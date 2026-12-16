@@ -4,47 +4,44 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Logging\KameleoonLogger;
+use InvalidArgumentException;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Helpers\StringHelper;
+use Kameleoon\Targeting\TargetingResult;
 
-class StringValueCondition extends TargetingCondition
+/** A condition which compares a string of a visitor with its value. */
+abstract class StringValueCondition implements TargetingCondition
 {
-    protected string $conditionValue;
-    protected string $operator;
+    private string $conditionValue;
+    private string $operator;
+    private LazyPattern $pattern;
 
-    public function __construct($conditionData, $value)
+    /**
+     * @throws InvalidArgumentException if the operator is not a string one
+     */
+    protected function __construct(object $json, string $value)
     {
-        parent::__construct($conditionData);
         $this->conditionValue = $value;
-        $this->operator = $conditionData->matchType ?? TargetingOperator::UNKNOWN;
+        $this->operator = TargetingOperator::stringComparisonFromString(JsonHelper::getString($json, "matchType"));
+        $this->pattern = new LazyPattern($value);
     }
 
-    public function check($data): bool
-    {
-        if (!is_string($data)) {
-            return false;
-        }
-        return $this->checkTargeting($data);
-    }
-
-    protected function checkTargeting(?string $value)
+    /**
+     * Not targeted if the visitor has no value. Unsupported if the value of the condition is needed as a regular
+     * expression and it is not a valid one, or the match fails.
+     */
+    protected function checkTargeting(?string $value): string
     {
         if ($value === null) {
-            return false;
+            return TargetingResult::NOT_TARGETED;
         }
         switch ($this->operator) {
             case TargetingOperator::EXACT:
-                return $value === $this->conditionValue;
-
+                return TargetingResult::of($value === $this->conditionValue);
             case TargetingOperator::CONTAINS:
-                return strpos($value, $this->conditionValue) !== false;
-
-            case TargetingOperator::REGULAR_EXPRESSION:
-                $pattern = '/' . $this->conditionValue . '/';
-                return (bool)(preg_match($pattern, $value));
-
+                return TargetingResult::of(StringHelper::contains($value, $this->conditionValue));
             default:
-                KameleoonLogger::error("Unexpected comparing operation for " . $this->getType() . " condition: " . $this->operator);
-                return false;
+                return $this->pattern->matchesAny([$value]);
         }
     }
 }

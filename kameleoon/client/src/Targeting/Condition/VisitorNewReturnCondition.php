@@ -4,33 +4,37 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
+use InvalidArgumentException;
 use Kameleoon\Data\VisitorVisits;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class VisitorNewReturnCondition extends TargetingCondition
+final class VisitorNewReturnCondition implements TargetingCondition
 {
     const TYPE = "NEW_VISITORS";
-    const VISITOR_TYPE_NEW = "NEW", VISITOR_TYPE_RETURN = "RETURNING";
 
-    private ?string $visitorType;
+    const VISITOR_TYPE_NEW = "NEW";
+    const VISITOR_TYPE_RETURN = "RETURNING";
 
-    public function __construct($conditionData)
+    private string $visitorType;
+
+    /**
+     * @throws InvalidArgumentException if the visitor type is unknown
+     */
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData);
-        $this->visitorType = $conditionData->visitorType ?? null;
+        $this->visitorType = JsonHelper::getString($json, "visitorType");
+        if (($this->visitorType !== self::VISITOR_TYPE_NEW) && ($this->visitorType !== self::VISITOR_TYPE_RETURN)) {
+            throw new InvalidArgumentException("Unknown visitor type: '$this->visitorType'");
+        }
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        $visitorVisits = null;
-        if (VisitorVisits::tryGetVisitorVisits($data, $visitorVisits) && ($this->visitorType !== null)) {
-            $prevVisits = $visitorVisits->getPrevVisits();
-            switch ($this->visitorType) {
-                case self::VISITOR_TYPE_NEW:
-                    return empty($prevVisits);
-                case self::VISITOR_TYPE_RETURN:
-                    return !empty($prevVisits);
-            }
-        }
-        return false;
+        $visitCount =
+            count(VisitorVisits::getVisitorVisits($data->getVisitor()->getVisitorVisits())->getPrevVisits());
+        $targeting = ($this->visitorType === self::VISITOR_TYPE_NEW) ? ($visitCount === 0) : ($visitCount > 0);
+        return TargetingResult::of($targeting);
     }
 }

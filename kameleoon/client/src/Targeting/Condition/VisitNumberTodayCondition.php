@@ -5,32 +5,34 @@ declare(strict_types=1);
 namespace Kameleoon\Targeting\Condition;
 
 use Kameleoon\Data\VisitorVisits;
+use Kameleoon\Helpers\JsonHelper;
 use Kameleoon\Helpers\TimeHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class VisitNumberTodayCondition extends NumberCondition
+final class VisitNumberTodayCondition extends NumberCondition
 {
     const TYPE = "SAME_DAY_VISITS";
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, $conditionData->visitCount ?? null);
+        parent::__construct($json, JsonHelper::getUInt($json, "visitCount"));
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (!($data instanceof TargetingDataVisitNumberToday) || ($this->conditionValue === null)) {
-            return false;
-        }
         $startOfDay = TimeHelper::todayStartInMilliseconds();
-        $prevVisits = $data->visitorVisits->getPrevVisits();
-        $todayVisitNumber = 0;
-        while (($todayVisitNumber < count($prevVisits))
-            && ($prevVisits[$todayVisitNumber]->getTimeStarted() >= $startOfDay)) {
-            $todayVisitNumber++;
+        $prevVisits = VisitorVisits::getVisitorVisits($data->getVisitor()->getVisitorVisits())->getPrevVisits();
+        $numberOfVisitsToday = 0;
+        while (
+            ($numberOfVisitsToday < count($prevVisits))
+            && ($prevVisits[$numberOfVisitsToday]->getTimeStarted() >= $startOfDay)
+        ) {
+            $numberOfVisitsToday++;
         }
-        if ($data->currentVisitTimeStarted >= $startOfDay) {
-            $todayVisitNumber++;
+        if ($data->getVisitor()->getTimeStarted() >= $startOfDay) {
+            $numberOfVisitsToday++;
         }
-        return $this->checkTargeting($todayVisitNumber);
+        return TargetingResult::of($this->checkTargeting($numberOfVisitsToday));
     }
 }

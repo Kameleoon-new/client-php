@@ -4,27 +4,29 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-class TargetPersonalizationCondition extends VisitorScopeCondition
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
+
+final class TargetPersonalizationCondition extends VisitorScopeCondition
 {
     const TYPE = "TARGET_PERSONALIZATION";
 
     private int $personalizationId;
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, VisitorScopeCondition::VISIT_SCOPE_CURRENT_VISIT);
-        $this->personalizationId = $conditionData->personalizationId ?? -1;
+        parent::__construct($json, VisitorScopeCondition::VISIT_SCOPE_CURRENT_VISIT);
+        $this->personalizationId = JsonHelper::getUInt($json, "personalizationId");
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (!is_array($data) || $this->personalizationId === TargetingCondition::NON_EXISTENT_IDENTIFIER) {
-            return false;
+        $personalization = $data->getVisitor()->getPersonalizations()[$this->personalizationId] ?? null;
+        if ($personalization === null) {
+            return TargetingResult::NOT_TARGETED;
         }
-        $visitorVisits = $data["visitorVisits"] ?? null;
-        $personalizations = $data["personalizations"] ?? [];
-        $personalization = $personalizations[$this->personalizationId] ?? null;
-        return $personalization !== null
-            && $personalization->getAssignmentDateMillis() >= $this->getAssignmentThresholdMillis($visitorVisits);
+        $threshold = $this->getAssignmentThresholdMillis($data);
+        return TargetingResult::of($personalization->getAssignmentDateMillis() >= $threshold);
     }
 }

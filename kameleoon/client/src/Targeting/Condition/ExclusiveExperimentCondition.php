@@ -4,57 +4,46 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Logging\KameleoonLogger;
+use InvalidArgumentException;
+use Kameleoon\Data\Manager\Visitor;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class ExclusiveExperimentCondition extends VisitorScopeCondition
+final class ExclusiveExperimentCondition extends VisitorScopeCondition
 {
+    const TYPE = "EXCLUSIVE_EXPERIMENT";
+
     private const CAMPAIGN_TYPE_EXPERIMENT = "EXPERIMENT";
     private const CAMPAIGN_TYPE_PERSONALIZATION = "PERSONALIZATION";
     private const CAMPAIGN_TYPE_ANY = "ANY";
 
-    const TYPE = "EXCLUSIVE_EXPERIMENT";
-
     private string $campaignType;
 
-    public function __construct($conditionData)
+    /**
+     * @throws InvalidArgumentException if the campaign type is unknown
+     */
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, VisitorScopeCondition::VISIT_SCOPE_VISITOR);
-        $this->campaignType = $conditionData->campaignType ?? null;
-    }
-
-    public function check($data): bool
-    {
-        if (!is_array($data)) {
-            return false;
-        }
-        $assignmentThreshold = $this->getAssignmentThresholdMillis($data["visitorVisits"] ?? null);
-        $currentExperimentId = $data["currentExperimentId"] ?? -1;
-        $variations = $data["variations"] ?? [];
-        $personalizations = $data["personalizations"] ?? [];
+        parent::__construct($json, VisitorScopeCondition::VISIT_SCOPE_VISITOR);
+        // The names are case-sensitive
+        $this->campaignType = JsonHelper::getString($json, "campaignType");
         switch ($this->campaignType) {
             case self::CAMPAIGN_TYPE_EXPERIMENT:
-                return self::checkExperiment($currentExperimentId, $variations, $assignmentThreshold);
             case self::CAMPAIGN_TYPE_PERSONALIZATION:
-                return self::checkPersonalization($personalizations, $assignmentThreshold);
             case self::CAMPAIGN_TYPE_ANY:
-                return self::checkExperiment($currentExperimentId, $variations, $assignmentThreshold)
-                    && self::checkPersonalization($personalizations, $assignmentThreshold);
-            default:
                 break;
+            default:
+                throw new InvalidArgumentException("Unknown campaign type: '$this->campaignType'");
         }
-        KameleoonLogger::error(
-            "Unexpected campaign type for 'ExclusiveExperimentCondition' condition: '%s'",
-            $this->campaignType
-        );
-        return false;
     }
 
-    private static function checkExperiment(int $currentExperimentId, array $variations, int $assignmentThreshold): bool
+    private static function checkExperiment(int $experimentId, Visitor $visitor, int $threshold): bool
     {
-        foreach ($variations as $variation) {
+        foreach ($visitor->getAssignedVariations() as $variation) {
             if (
-                $variation->getExperimentId() !== $currentExperimentId
-                && $variation->getAssignmentDateMillis() >= $assignmentThreshold
+                ($variation->getExperimentId() !== $experimentId)
+                && ($variation->getAssignmentDateMillis() >= $threshold)
             ) {
                 return false;
             }
@@ -62,13 +51,37 @@ class ExclusiveExperimentCondition extends VisitorScopeCondition
         return true;
     }
 
-    private static function checkPersonalization(array $personalizations, int $assignmentThreshold): bool
+    private static function checkPersonalization(Visitor $visitor, int $threshold): bool
     {
-        foreach ($personalizations as $personalization) {
-            if ($personalization->getAssignmentDateMillis() >= $assignmentThreshold) {
+        foreach ($visitor->getPersonalizations() as $personalization) {
+            if ($personalization->getAssignmentDateMillis() >= $threshold) {
                 return false;
             }
         }
         return true;
+    }
+
+    public function check(TargetingData $data): string
+    {
+        // Without a campaign, as in audience tracking, nothing can be exclusive to it
+        $experimentId = $data->getCampaignId();
+        if ($experimentId === null) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        $visitor = $data->getVisitor();
+        $threshold = $this->getAssignmentThresholdMillis($data);
+        switch ($this->campaignType) {
+            case self::CAMPAIGN_TYPE_EXPERIMENT:
+                $targeting = self::checkExperiment($experimentId, $visitor, $threshold);
+                break;
+            case self::CAMPAIGN_TYPE_PERSONALIZATION:
+                $targeting = self::checkPersonalization($visitor, $threshold);
+                break;
+            default:
+                $targeting = self::checkPersonalization($visitor, $threshold)
+                    && self::checkExperiment($experimentId, $visitor, $threshold);
+                break;
+        }
+        return TargetingResult::of($targeting);
     }
 }

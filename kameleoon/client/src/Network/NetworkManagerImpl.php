@@ -8,9 +8,10 @@ use Kameleoon\Events\EventManager;
 use Kameleoon\Events\HttpRequestFailure;
 use Kameleoon\Events\RequestType;
 use Kameleoon\Helpers\SdkVersion;
+use Kameleoon\KameleoonClientConfig;
 use Kameleoon\Logging\KameleoonLogger;
 use Kameleoon\Network\AccessToken\AccessTokenSource;
-use Kameleoon\Network\AccessToken\AccessTokenSourceFactory;
+use Kameleoon\Network\AccessToken\AccessTokenSourceImpl;
 use Kameleoon\Types\RemoteVisitorDataFilter;
 
 class NetworkManagerImpl implements NetworkManager
@@ -33,20 +34,58 @@ class NetworkManagerImpl implements NetworkManager
     private AccessTokenSource $accessTokenSource;
     private EventManager $eventManager;
 
-    public function __construct(
+    /**
+     * `$kameleoonWorkDir` is the working directory of `$config`, ending with a slash.
+     * Without `$accessTokenSource` the access token is fetched with the credentials of `$config`.
+     */
+    private function __construct(
         UrlProvider $urlProvider,
-        ?string $environment,
-        int $defaultTimeout,
+        KameleoonClientConfig $config,
+        string $kameleoonWorkDir,
         NetProvider $netProvider,
-        AccessTokenSourceFactory $accessTokenSourceFactory,
-        EventManager $eventManager
+        EventManager $eventManager,
+        ?AccessTokenSource $accessTokenSource = null
     ) {
         $this->urlProvider = $urlProvider;
-        $this->environment = $environment;
-        $this->defaultTimeout = $defaultTimeout;
+        $this->environment = $config->getEnvironment();
+        $this->defaultTimeout = $config->getDefaultTimeoutMillisecond();
         $this->netProvider = $netProvider;
         $this->eventManager = $eventManager;
-        $this->accessTokenSource = $accessTokenSourceFactory->create($this);
+        // The access token is fetched through this network manager
+        $this->accessTokenSource = $accessTokenSource ?? new AccessTokenSourceImpl(
+            $config->getClientId(),
+            $config->getClientSecret(),
+            $kameleoonWorkDir,
+            $this
+        );
+    }
+
+    /**
+     * Without `$netProvider` the requests are sent over the network. Without `$accessTokenSource` the access token
+     * is fetched with the credentials of `$config`.
+     */
+    public static function create(
+        UrlProvider $urlProvider,
+        KameleoonClientConfig $config,
+        string $kameleoonWorkDir,
+        EventManager $eventManager,
+        ?NetProvider $netProvider = null,
+        ?AccessTokenSource $accessTokenSource = null
+    ): NetworkManagerImpl {
+        $netProvider = $netProvider ?? new NetProviderImpl(
+            $urlProvider->getSiteCode(),
+            $kameleoonWorkDir,
+            $config->getRequestBodySizeLimitBytes(),
+            $config->getProxy()
+        );
+        return new NetworkManagerImpl(
+            $urlProvider,
+            $config,
+            $kameleoonWorkDir,
+            $netProvider,
+            $eventManager,
+            $accessTokenSource
+        );
     }
 
     public function getUrlProvider(): UrlProvider

@@ -4,37 +4,15 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-abstract class TargetingCondition
+use Kameleoon\Targeting\TargetingData;
+
+interface TargetingCondition
 {
-    const NON_EXISTENT_IDENTIFIER = -1;
-
-    private string $type;
-
-    private bool $include;
-
-    private int $id;
-
-    abstract public function check($data): bool;
-
-    public function __construct($conditionData)
-    {
-        $this->id = $conditionData->id ?? self::NON_EXISTENT_IDENTIFIER;
-        $this->type = $conditionData->targetingType ?? "";
-        $this->include = $conditionData->isInclude ?? true;
-    }
-
-    public function getType(): string
-    {
-        return $this->type;
-    }
-
-    public function getInclude(): bool
-    {
-        return $this->include;
-    }
-
-    public function getId(): int
-    {
-        return $this->id;
-    }
+    /**
+     * Evaluates the condition step by step. It is not targeted as soon as the visitor cannot match whatever the
+     * condition has, and it is unsupported only if a value or a reference which cannot be used is needed.
+     *
+     * @return string one of the `TargetingResult` values
+     */
+    public function check(TargetingData $data): string;
 }

@@ -13,7 +13,7 @@ class FeatureFlag
     private array $variations;
     public array $rules;
 
-    public function __construct($ff, array $segments, CustomDataInfo $cdi)
+    public function __construct($ff, CustomDataInfo $cdi)
     {
         $this->id = $ff->id ?? 0;
         $this->featureKey = $ff->featureKey ?? '';
@@ -24,7 +24,7 @@ class FeatureFlag
         $this->bucketingCustomDataIndex = ($bucketingCustomDataId !== null)
             ? $cdi->getCustomDataIndexById($bucketingCustomDataId) : null;
         $this->variations = array_map(fn($var) => new Variation($var), $ff->variations);
-        $this->rules = array_map(fn($rule) => new Rule($rule, $segments), $ff->rules);
+        $this->rules = array_map(fn($rule) => new Rule($rule), $ff->rules);
     }
 
     public function getEnvironmentEnabled(): bool

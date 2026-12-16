@@ -2,7 +2,6 @@
 
 namespace Kameleoon;
 
-use Exception;
 use Kameleoon\Configuration\DataFile;
 use Kameleoon\Configuration\FeatureFlag;
 use Kameleoon\Configuration\Rule;
@@ -40,12 +39,11 @@ use Kameleoon\Managers\Tracking\TrackingManager;
 use Kameleoon\Managers\Tracking\TrackingManagerImpl;
 use Kameleoon\Managers\Warehouse\WarehouseManager;
 use Kameleoon\Managers\Warehouse\WarehouseManagerImpl;
-use Kameleoon\Network\AccessToken\AccessTokenSourceFactoryImpl;
 use Kameleoon\Network\Cookie\CookieManager;
 use Kameleoon\Network\Cookie\CookieManagerImpl;
 use Kameleoon\Network\NetworkManager;
-use Kameleoon\Network\NetworkManagerFactory;
-use Kameleoon\Network\NetworkManagerFactoryImpl;
+use Kameleoon\Network\NetworkManagerImpl;
+use Kameleoon\Network\UrlProvider;
 use Kameleoon\Targeting\TargetingManager;
 use Kameleoon\Targeting\TargetingManagerImpl;
 use Kameleoon\Types\RemoteVisitorDataFilter;
@@ -75,10 +73,10 @@ class KameleoonClientImpl implements KameleoonClient
     public function __construct(
         string $siteCode,
         KameleoonClientConfig $clientConfig,
-        ?NetworkManagerFactory $networkManagerFactory = null
+        ?NetworkManager $networkManager = null
     ) {
         KameleoonLogger::debug(
-            "CALL: new KameleoonClientImpl(siteCode: '%s', clientConfig: %s, networkManagerFactory)",
+            "CALL: new KameleoonClientImpl(siteCode: '%s', clientConfig: %s, networkManager)",
             $siteCode,
             $clientConfig,
         );
@@ -94,7 +92,7 @@ class KameleoonClientImpl implements KameleoonClient
             $this->visitorManager,
             $clientConfig->getCookieOptions()
         );
-        $this->targetingManager = new TargetingManagerImpl($this->dataManager, $this->visitorManager);
+        $this->targetingManager = new TargetingManagerImpl($this->visitorManager);
 
         $this->clientConfig = $clientConfig;
 
@@ -110,19 +108,16 @@ class KameleoonClientImpl implements KameleoonClient
             );
         }
 
-        $this->eventManager = new EventManager();
-        $networkManagerFactory = $networkManagerFactory ?? new NetworkManagerFactoryImpl();
-        $this->networkManager = $networkManagerFactory->create(
-            $siteCode,
-            $this->clientConfig,
-            $kameleoonWorkDir,
-            new AccessTokenSourceFactoryImpl(
-                $this->clientConfig->getClientId(),
-                $this->clientConfig->getClientSecret(),
-                $kameleoonWorkDir
-            ),
-            $this->eventManager
-        );
+        if ($networkManager !== null) {
+            $this->networkManager = $networkManager;
+            // The client fires its events through the same event manager as the network manager
+            $this->eventManager = $networkManager->getEventManager();
+        } else {
+            $this->eventManager = new EventManager();
+            $urlProvider = new UrlProvider($siteCode, $this->clientConfig->getNetworkDomain());
+            $this->networkManager =
+                NetworkManagerImpl::create($urlProvider, $this->clientConfig, $kameleoonWorkDir, $this->eventManager);
+        }
         $this->trackingManager = new TrackingManagerImpl(
             $this->dataManager,
             $this->networkManager,
@@ -130,8 +125,7 @@ class KameleoonClientImpl implements KameleoonClient
             $this->clientConfig->getDebugMode(),
         );
         KameleoonLogger::debug(
-            "RETURN: new KameleoonClientImpl(siteCode: '%s', clientConfig: %s, " .
-                "networkManagerFactory)",
+            "RETURN: new KameleoonClientImpl(siteCode: '%s', clientConfig: %s, networkManager)",
             $siteCode,
             $clientConfig,
         );
@@ -892,6 +886,7 @@ class KameleoonClientImpl implements KameleoonClient
     public function getRemoteData(string $key, ?int $timeout = null)
     {
         KameleoonLogger::info("CALL: KameleoonClientImpl->getRemoteData(key: '%s', timeout: %s)", $key, $timeout);
+        $this->loadDataFile($timeout);
         $remoteData = $this->getRemoteDataManager()->getData($key, $timeout);
         KameleoonLogger::info(
             function () use ($key, $timeout, $remoteData) {
@@ -958,6 +953,7 @@ class KameleoonClientImpl implements KameleoonClient
             $warehouseKey,
             $timeout,
         );
+        $this->loadDataFile($timeout);
         if (!isset($this->warehouseManager)) {
             $this->warehouseManager = new WarehouseManagerImpl($this->networkManager, $this->visitorManager);
         }
@@ -1150,7 +1146,10 @@ class KameleoonClientImpl implements KameleoonClient
         KameleoonLogger::debug("CALL: KameleoonClientImpl->applyNewConfiguration(dataFileJson: %s)", $dataFileJson);
         $this->dataManager->setDataFile(new DataFile($dataFileJson, $this->clientConfig->getEnvironment()));
         $settings = $this->dataManager->getDataFile()->getSettings();
-        $this->networkManager->getUrlProvider()->applyDataApiDomain($settings->getDataApiDomain());
+        $this->networkManager->getUrlProvider()->applyApiHosts(
+            $settings->getDataApiHost(),
+            $settings->getAccessTokenHost()
+        );
         KameleoonLogger::debug("RETURN: KameleoonClientImpl->applyNewConfiguration(dataFileJson: %s)", $dataFileJson);
     }
 
@@ -1162,6 +1161,8 @@ class KameleoonClientImpl implements KameleoonClient
             throw new DataFileInvalid("Local data file is invalid");
         }
         try {
+            // A data file of an unsupported API version is refused before it is set, so the configuration is then
+            // downloaded without the If-Modified-Since of that file
             $this->applyNewConfiguration($dataFileJsonLocal);
         } catch (Throwable $e) {
             throw new DataFileInvalid("Local data file is invalid: " . $e->getMessage(), $e);
@@ -1209,8 +1210,9 @@ class KameleoonClientImpl implements KameleoonClient
                         if ($fetchedConfiguration->lastModified !== null) {
                             $dataFileJsonRemote->phpsdk_datafile_lastmod = $fetchedConfiguration->lastModified;
                         }
-                        file_put_contents($this->configurationFilePath, json_encode($dataFileJsonRemote));
+                        // Saved only once it is applied: a configuration which cannot be read keeps the saved one
                         $this->applyNewConfiguration($dataFileJsonRemote);
+                        file_put_contents($this->configurationFilePath, json_encode($dataFileJsonRemote));
                         $this->eventManager->fireDataFileUpdate(new DataFileUpdateEvent(
                             DataFileUpdateEvent::SOURCE_POLLING,
                             $this->dataManager->getDataFile()->getDateModified()
@@ -1219,7 +1221,7 @@ class KameleoonClientImpl implements KameleoonClient
                     }
                 }
             }
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             KameleoonLogger::error(
                 "Saved data file will be used. The file needs to be updated, but an error occurred: " . $e->getMessage()
             );
@@ -1321,6 +1323,8 @@ class KameleoonClientImpl implements KameleoonClient
         $consent = $arrayConsent[0];
         $codeForHash = self::getCodeForHash($visitor, $visitorCode, $featureFlag->bucketingCustomDataIndex);
         $evalExp = null;
+        // The rules are checked against the data file they are taken from
+        $dataFile = $this->dataManager->getDataFile();
         // no rules -> return defaultVariationKey
         foreach ($featureFlag->rules as $rule) {
             $forcedVariation = ($visitor !== null)
@@ -1331,7 +1335,7 @@ class KameleoonClientImpl implements KameleoonClient
                 break;
             }
             // check if visitor is targeted for rule, else next rule
-            if (!$this->targetingManager->checkTargeting($visitorCode, $rule->experiment->id, $rule->segment)) {
+            if (!$this->targetingManager->checkRuleTargeting($dataFile, $visitorCode, $rule)) {
                 continue;
             }
             if ($forcedVariation !== null) {
@@ -1486,8 +1490,10 @@ class KameleoonClientImpl implements KameleoonClient
         VisitorCodeManager::validateVisitorCode($visitorCode);
         $this->loadDataFile($timeout);
         $segments = [];
-        foreach ($this->dataManager->getDataFile()->getAudienceTrackingSegments() as $segment) {
-            if ($this->targetingManager->checkTargeting($visitorCode, null, $segment)) {
+        // The segments are checked against the data file they are taken from
+        $dataFile = $this->dataManager->getDataFile();
+        foreach ($dataFile->getAudienceTrackingSegments() as $segment) {
+            if ($this->targetingManager->checkSegmentTargeting($dataFile, $visitorCode, $segment)) {
                 $segments[] = new TargetedSegment($segment->getId());
             }
         }

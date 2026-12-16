@@ -32,6 +32,16 @@ class Experiment
         return null;
     }
 
+    public function getVariationById(int $variationId): ?VariationByExposition
+    {
+        foreach ($this->variationsByExposition as $varByExp) {
+            if ($varByExp->variationId === $variationId) {
+                return $varByExp;
+            }
+        }
+        return null;
+    }
+
     public function getVariationIdByKey(string $key): ?int
     {
         foreach ($this->variationsByExposition as $varByExp) {

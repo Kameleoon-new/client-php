@@ -9,19 +9,14 @@ use Kameleoon\Helpers\StringHelper;
 class KameleoonLogger
 {
 
-    private static Logger $logger;
-    private static int $logLevel;
-
-    private static function init(): void
-    {
-        self::$logger = new DefaultLogger();
-        self::$logLevel = LogLevel::WARNING;
-    }
+    private static ?Logger $logger = null;
+    private static int $logLevel = LogLevel::WARNING;
 
     public static function getLogger(): Logger
     {
-        if (!isset(self::$logger)) {
-            self::init();
+        // Created on first use only, so a logger which is set before is kept
+        if (self::$logger === null) {
+            self::$logger = new DefaultLogger();
         }
         return self::$logger;
     }
@@ -33,17 +28,11 @@ class KameleoonLogger
 
     public static function getLogLevel(): int
     {
-        if (!isset(self::$logLevel)) {
-            self::init();
-        }
         return self::$logLevel;
     }
 
     public static function setLogLevel(int $logLevel): void
     {
-        if (!isset(self::$logLevel)) {
-            self::init();
-        }
         self::$logLevel = $logLevel;
     }
 
@@ -91,6 +80,6 @@ class KameleoonLogger
     private static function writeMessage($level, $message): void
     {
         $levelName = LogLevel::getLevelName($level);
-        self::$logger->log($level, "Kameleoon [$levelName]: $message");
+        self::getLogger()->log($level, "Kameleoon [$levelName]: $message");
     }
 }

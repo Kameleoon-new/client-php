@@ -4,68 +4,69 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Configuration\DataFile;
+use Kameleoon\Configuration\Rule;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Logging\KameleoonLogger;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class TargetFeatureFlagCondition extends VisitorScopeCondition
+final class TargetFeatureFlagCondition extends VisitorScopeCondition
 {
     const TYPE = "TARGET_FEATURE_FLAG";
 
     private int $featureFlagId;
-    private ?string $conditionVariationKey;
-    private int $conditionRuleId;
+    // null if any variation matches
+    private ?string $variationKey;
+    // null if any rule of the feature flag matches
+    private ?int $ruleId;
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, VisitorScopeCondition::VISIT_SCOPE_CURRENT_VISIT);
-        $this->featureFlagId = intval($conditionData->featureFlagId ?? "-1");
-        $this->conditionVariationKey = $conditionData->variationKey ?? null;
-        $this->conditionRuleId = intval($conditionData->ruleId ?? null);
+        parent::__construct($json, VisitorScopeCondition::VISIT_SCOPE_CURRENT_VISIT);
+        $this->featureFlagId = JsonHelper::getUInt($json, "featureFlagId");
+        $this->variationKey = JsonHelper::optString($json, "variationKey");
+        $this->ruleId = JsonHelper::optUInt($json, "ruleId");
     }
 
-    public function check($data): bool
+    private function checkRule(TargetingData $data, Rule $rule): bool
     {
-        if (!is_array($data)) {
+        if (($this->ruleId !== null) && ($this->ruleId !== $rule->id)) {
             return false;
         }
-        $dataFile = $data["dataFile"] ?? null;
-        if ($dataFile === null) {
+        $variation = $data->getVisitor()->getAssignedVariations()[$rule->experiment->id] ?? null;
+        if (
+            ($variation === null)
+            || ($variation->getAssignmentDateMillis() < $this->getAssignmentThresholdMillis($data))
+        ) {
             return false;
         }
-        $variations = $data["variations"] ?? [];
-        $assignmentThreshold = $this->getAssignmentThresholdMillis($data["visitorVisits"] ?? null);
-        foreach ($this->getRules($dataFile) as $rule) {
-            if ($rule === null || $rule->experiment->id === null) {
-                continue;
-            }
-            $assignedVariation = $variations[$rule->experiment->id] ?? null;
-            if ($assignedVariation === null || $assignedVariation->getAssignmentDateMillis() < $assignmentThreshold) {
-                continue;
-            }
-            if ($this->conditionVariationKey === null) {
-                return true;
-            }
-            $variation = $dataFile->getVariation($assignedVariation->getVariationId());
-            if ($variation !== null && $variation->variationKey === $this->conditionVariationKey) {
-                return true;
-            }
+        if ($this->variationKey === null) {
+            return true;
         }
-        return false;
+        $varByExp = $rule->experiment->getVariationById($variation->getVariationId());
+        return ($varByExp !== null) && ($this->variationKey === $varByExp->variationKey);
     }
 
-    private function getRules(DataFile $dataFile): array
+    public function check(TargetingData $data): string
     {
-        $ff = $dataFile->getFeatureFlagById($this->featureFlagId);
-        if ($ff !== null) {
-            if ($this->conditionRuleId > 0) {
-                foreach ($ff->rules as $rule) {
-                    if ($rule->id === $this->conditionRuleId) {
-                        return [$rule];
-                    }
-                }
-            } else {
-                return $ff->rules;
+        // A visitor without assigned variations is not targeted, whatever the feature flag is
+        if (empty($data->getVisitor()->getAssignedVariations())) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        $featureFlag = $data->getDataFile()->getFeatureFlagById($this->featureFlagId);
+        if ($featureFlag === null) {
+            // The feature flag is needed to know the result
+            KameleoonLogger::error(
+                "Feature flag %s of a target feature flag condition is not in the data file",
+                $this->featureFlagId
+            );
+            return TargetingResult::UNSUPPORTED;
+        }
+        foreach ($featureFlag->rules as $rule) {
+            if ($this->checkRule($data, $rule)) {
+                return TargetingResult::TARGETED;
             }
         }
-        return [];
+        return TargetingResult::NOT_TARGETED;
     }
 }

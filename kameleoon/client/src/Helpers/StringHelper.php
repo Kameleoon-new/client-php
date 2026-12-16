@@ -17,6 +17,13 @@ class StringHelper
         return strval($value);
     }
 
+    /** Checks if the string contains the substring. An empty substring is contained in any string. */
+    public static function contains(string $haystack, string $needle): bool
+    {
+        // strpos does not accept an empty needle before PHP 8
+        return ($needle === "") || (strpos($haystack, $needle) !== false);
+    }
+
     private static string $hidCh = '*';
     private static int $visCount = 4;
 

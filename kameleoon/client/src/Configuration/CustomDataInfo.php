@@ -28,9 +28,6 @@ class CustomDataInfo
             return;
         }
         foreach ($json as $cd) {
-            if ($cd == null) {
-                continue;
-            }
             if ($cd->localOnly ?? false) {
                 array_push($this->localOnly, $cd->index ?? self::UNDEFINED_INDEX);
             }

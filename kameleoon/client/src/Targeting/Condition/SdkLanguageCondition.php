@@ -4,48 +4,56 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-class SdkLanguageCondition extends VersionCondition
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Helpers\SemVersion;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
+
+final class SdkLanguageCondition implements TargetingCondition
 {
     const TYPE = "SDK_LANGUAGE";
 
-    private $sdkLanguage;
-
-    public function __construct($conditionData)
-    {
-        parent::__construct($conditionData);
-        $this->sdkLanguage = $conditionData->sdkLanguage ?? '';
-    }
-
-    public function check($data): bool
-    {
-        return $data instanceof SdkInfo && $this->checkTargeting($data);
-    }
-
-    private function checkTargeting(SdkInfo $sdkInfo)
-    {
-        return $this->sdkLanguage === $sdkInfo->getSdkLanguage()
-            && ($this->conditionVersion === null || $this->compareWithVersion($sdkInfo->getVersion()));
-    }
-}
-
-class SdkInfo
-{
     private string $sdkLanguage;
-    private string $version;
+    private bool $hasVersion;
+    // null if the version is invalid: it is an error only if the versions are compared
+    private ?SemVersion $sdkVersion;
+    // The operator matters only with a version
+    private string $versionMatchType;
 
-    public function getSdkLanguage(): string
+    public function __construct(object $json)
     {
-        return $this->sdkLanguage;
+        $this->sdkLanguage = JsonHelper::getString($json, "sdkLanguage");
+        $rawVersion = JsonHelper::optString($json, "version");
+        $rawVersionMatchType = JsonHelper::optString($json, "versionMatchType");
+        $this->hasVersion = $rawVersion !== null;
+        if ($this->hasVersion) {
+            $this->sdkVersion = SemVersion::tryParse($rawVersion);
+            $this->versionMatchType = TargetingOperator::comparisonFromString($rawVersionMatchType);
+        } else {
+            $this->sdkVersion = null;
+            $this->versionMatchType = TargetingOperator::UNKNOWN;
+        }
     }
 
-    public function getVersion(): string
+    public function check(TargetingData $data): string
     {
-        return $this->version;
-    }
-
-    public function __construct(string $sdkLanguage, string $version)
-    {
-        $this->sdkLanguage = $sdkLanguage;
-        $this->version = $version;
+        if ($this->sdkLanguage !== $data->getSdkName()) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        if (!$this->hasVersion) {
+            return TargetingResult::TARGETED;
+        }
+        // An SDK whose version could not be read does not match any version
+        $version = $data->getSdkVersion();
+        if ($version === null) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        if ($this->sdkVersion === null) {
+            return TargetingResult::UNSUPPORTED;
+        }
+        // The sign of comparing the versions is compared with zero
+        return TargetingResult::of(
+            TargetingOperator::compare($this->versionMatchType, $version->compareTo($this->sdkVersion), 0)
+        );
     }
 }

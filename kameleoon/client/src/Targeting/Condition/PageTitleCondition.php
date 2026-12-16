@@ -4,26 +4,27 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-class PageTitleCondition extends StringValueCondition
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+
+final class PageTitleCondition extends StringValueCondition
 {
     const TYPE = "PAGE_TITLE";
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, $conditionData->title ?? null);
+        parent::__construct($json, JsonHelper::getString($json, "title"));
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (is_array($data) && !empty($data)) {
-            $latest = null;
-            foreach ($data as $visit) {
-                if ($latest === null || $visit->getLastTimestamp() > $latest->getLastTimestamp()) {
-                    $latest = $visit;
-                }
+        $latest = null;
+        foreach ($data->getVisitor()->getPageViewVisits() as $visit) {
+            if (($latest === null) || ($visit->getLastTimestamp() > $latest->getLastTimestamp())) {
+                $latest = $visit;
             }
-            return $latest !== null && $this->checkTargeting($latest->getPageView()->getTitle());
         }
-        return false;
+        $title = ($latest !== null) ? $latest->getPageView()->getTitle() : null;
+        return $this->checkTargeting($title);
     }
 }

@@ -4,35 +4,39 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Targeting\TargetingEngine;
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Logging\KameleoonLogger;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class SegmentCondition extends TargetingCondition
+final class SegmentCondition implements TargetingCondition
 {
     const TYPE = "SEGMENT";
 
     private int $segmentId;
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData);
-        $this->segmentId = intval($conditionData->segmentId ?? null);
+        $this->segmentId = JsonHelper::getUInt($json, "segmentId");
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (!is_array($data)) {
-            return false;
+        $segment = $data->getDataFile()->getSegments()[$this->segmentId] ?? null;
+        if ($segment === null) {
+            // The segment is needed to know the result
+            KameleoonLogger::error("Segment %s of a segment condition is not in the data file", $this->segmentId);
+            return TargetingResult::UNSUPPORTED;
         }
-        $dataFile = $data[0] ?? null;
-        $getTargetedData = $data[1] ?? null;
-        if (($dataFile == null) || ($getTargetedData == null)) {
-            return false;
+        // Without this a segment which refers to itself would be checked without end
+        if (!$data->enterSegment($this->segmentId)) {
+            KameleoonLogger::error("Segment %s of a segment condition refers to itself", $this->segmentId);
+            return TargetingResult::UNSUPPORTED;
         }
-        $targetingSegment = $dataFile->getSegments()[$this->segmentId] ?? null;
-        if ($targetingSegment === null) {
-            return false;
+        try {
+            return $segment->getTargetingTree()->check($data);
+        } finally {
+            $data->leaveSegment();
         }
-        $targetingTree = $targetingSegment->getTargetingTree();
-        return ($targetingTree !== null) && TargetingEngine::checkTargetingTree($targetingTree, $getTargetedData);
     }
 }

@@ -4,59 +4,41 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
+use Kameleoon\Helpers\JsonHelper;
 use Kameleoon\Helpers\SemVersion;
-use Kameleoon\Logging\KameleoonLogger;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class VersionCondition extends TargetingCondition
+final class VersionCondition implements TargetingCondition
 {
     const TYPE = "APPLICATION_VERSION";
-    protected ?string $conditionVersion;
-    private ?string $versionMatchType;
-    private ?SemVersion $cachedVersionCondition = null;
 
-    public function __construct($conditionData)
+    // null if the version is invalid: it is an error only if the versions are compared
+    private ?SemVersion $version;
+    private string $versionMatchType;
+
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData);
-
-        $this->conditionVersion = $conditionData->version ?? null;
-        $this->versionMatchType = $conditionData->versionMatchType ?? null;
+        $this->version = SemVersion::tryParse(JsonHelper::getString($json, "version"));
+        $this->versionMatchType =
+            TargetingOperator::comparisonFromString(JsonHelper::getString($json, "versionMatchType"));
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        return is_string($data) && $this->compareWithVersion($data);
-    }
-
-    protected function compareWithVersion(string $version): bool
-    {
-        if ($this->cachedVersionCondition === null) {
-            $this->cachedVersionCondition = SemVersion::fromString($this->conditionVersion);
+        $applicationVersion = $data->getVisitor()->getApplicationVersion();
+        // An application version which cannot be read is the same as no application version
+        $appVersion = ($applicationVersion !== null)
+            ? SemVersion::fromString($applicationVersion->getVersion()) : null;
+        if ($appVersion === null) {
+            return TargetingResult::NOT_TARGETED;
         }
-
-        $versionCompare = SemVersion::fromString($version);
-
-        if ($this->cachedVersionCondition === null || $versionCompare === null) {
-            KameleoonLogger::error(
-                "VersionCondition has unexpected values to compare, condition version: '%s', provided version: '%s'",
-                $this->conditionVersion,
-                $version
-            );
-            return false;
-        }
-
-        if (!TargetingOperator::isComparison($this->versionMatchType)) {
-            KameleoonLogger::error(
-                "Unexpected comparing operation for %s condition: %s",
-                $this->getType(),
-                (string) $this->versionMatchType
-            );
-            return false;
+        if ($this->version === null) {
+            return TargetingResult::UNSUPPORTED;
         }
         // The sign of comparing the versions is compared with zero
-        return TargetingOperator::compare(
-            $this->versionMatchType,
-            $versionCompare->compareTo($this->cachedVersionCondition),
-            0
+        return TargetingResult::of(
+            TargetingOperator::compare($this->versionMatchType, $appVersion->compareTo($this->version), 0)
         );
     }
 }

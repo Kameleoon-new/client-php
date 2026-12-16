@@ -4,35 +4,26 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Logging\KameleoonLogger;
+use InvalidArgumentException;
+use Kameleoon\Helpers\JsonHelper;
 
-class NumberCondition extends TargetingCondition
+/** A condition which compares a number of a visitor with its value. */
+abstract class NumberCondition implements TargetingCondition
 {
-    protected $conditionValue;
-    protected string $operator;
+    private int $conditionValue;
+    private string $operator;
 
-    public function __construct($conditionData, $value)
+    /**
+     * @throws InvalidArgumentException if the operator is not a comparison one
+     */
+    protected function __construct(object $json, int $value)
     {
-        parent::__construct($conditionData);
         $this->conditionValue = $value;
-        $this->operator = $conditionData->matchType ?? TargetingOperator::UNKNOWN;
+        $this->operator = TargetingOperator::comparisonFromString(JsonHelper::getString($json, "matchType"));
     }
 
-    public function check($data): bool
+    protected function checkTargeting(int $value): bool
     {
-        return $this->checkTargeting($data);
-    }
-
-    protected function checkTargeting($value)
-    {
-        if (!(is_int($value) || is_float($value))) {
-            return false;
-        }
-        if (!TargetingOperator::isComparison($this->operator)) {
-            KameleoonLogger::error("Unexpected comparing operation for '%s' condition: '%s'",
-                $this->getType(), $this->operator);
-            return false;
-        }
         return TargetingOperator::compare($this->operator, $value, $this->conditionValue);
     }
 }

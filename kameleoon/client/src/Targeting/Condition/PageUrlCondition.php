@@ -4,26 +4,27 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-class PageUrlCondition extends StringValueCondition
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+
+final class PageUrlCondition extends StringValueCondition
 {
     const TYPE = "PAGE_URL";
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, $conditionData->url ?? null);
+        parent::__construct($json, JsonHelper::getString($json, "url"));
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        if (is_array($data) && !empty($data)) {
-            $latest = null;
-            foreach ($data as $visit) {
-                if ($latest === null || $visit->getLastTimestamp() > $latest->getLastTimestamp()) {
-                    $latest = $visit;
-                }
+        $latest = null;
+        foreach ($data->getVisitor()->getPageViewVisits() as $visit) {
+            if (($latest === null) || ($visit->getLastTimestamp() > $latest->getLastTimestamp())) {
+                $latest = $visit;
             }
-            return $latest !== null && $this->checkTargeting($latest->getPageView()->getUrl());
         }
-        return false;
+        $url = ($latest !== null) ? $latest->getPageView()->getUrl() : null;
+        return $this->checkTargeting($url);
     }
 }

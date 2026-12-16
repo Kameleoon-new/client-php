@@ -4,162 +4,212 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
+use InvalidArgumentException;
+use Kameleoon\Helpers\JsonHelper;
 use Kameleoon\Helpers\StringHelper;
 use Kameleoon\Logging\KameleoonLogger;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class CustomDatum extends TargetingCondition
+final class CustomDatum implements TargetingCondition
 {
     const TYPE = "CUSTOM_DATUM";
 
     private int $index;
-
     private string $operator;
-
     private ?string $value;
+    private ?LazyPattern $valuePattern;
+    // false until the values are parsed from the value on the first use. null if the value is not a valid list
+    /** @var array|null|false */
+    private $valueMatches = false;
 
-    private ?array $amongValues = null; // Parsed from value on first use
-
-    public function getIndex()
+    public function getIndex(): int
     {
         return $this->index;
     }
 
-    public function getOperator()
+    public function getOperator(): string
     {
         return $this->operator;
     }
 
-
-    public function getValue()
+    public function getValue(): ?string
     {
         return $this->value;
     }
 
-    public function __construct($conditionData)
+    // Returns null until the values are parsed on the first use
+    public function getAmongValues(): ?array
     {
-        parent::__construct($conditionData);
-        $this->index = intval($conditionData->customDataIndex);
-        $this->operator = $conditionData->valueMatchType;
-        $this->value = $conditionData->value;
+        return ($this->valueMatches !== false) ? $this->valueMatches : null;
     }
 
-    public function check($data): bool
+    /**
+     * @throws InvalidArgumentException if the index is not a non-negative integer, or the operator is not supported
+     */
+    public function __construct(object $json)
     {
-        if (!is_iterable($data) || !isset($data[$this->index])) {
-            return $this->operator === TargetingOperator::UNDEFINED;
-        }
+        $this->index = self::parseIndex(JsonHelper::getString($json, "customDataIndex"));
+        $this->operator = self::parseOperator(JsonHelper::getString($json, "valueMatchType"));
+        $this->value = JsonHelper::optString($json, "value");
+        $this->valuePattern = ($this->value !== null) ? new LazyPattern($this->value) : null;
+    }
 
-        $customData = $data[$this->index];
+    private static function parseIndex(string $raw): int
+    {
+        // The index is sent as a string of digits. It is a signed 32-bit integer
+        if (!ctype_digit($raw) || ((int) $raw > 0x7FFFFFFF)) {
+            throw new InvalidArgumentException("Invalid custom data index: '$raw'");
+        }
+        return (int) $raw;
+    }
+
+    private static function parseOperator(string $raw): string
+    {
+        $operator = TargetingOperator::fromString($raw);
+        if (TargetingOperator::isComparison($operator) || TargetingOperator::isStringComparison($operator)) {
+            return $operator;
+        }
+        switch ($operator) {
+            case TargetingOperator::UNDEFINED:
+            case TargetingOperator::IS_TRUE:
+            case TargetingOperator::IS_FALSE:
+            case TargetingOperator::AMONG_VALUES:
+                return $operator;
+            default:
+                throw new InvalidArgumentException("Unsupported operator of a custom data condition: '$raw'");
+        }
+    }
+
+    public function check(TargetingData $data): string
+    {
+        $customData = $data->getVisitor()->getCustomData()[$this->index] ?? null;
+        if ($customData === null) {
+            // A visitor without the custom data does not match any value, so the value is not read
+            return TargetingResult::of($this->operator === TargetingOperator::UNDEFINED);
+        }
         return $this->checkTargeting($customData->getValues());
     }
 
-    private function checkTargeting(array $customDataValues): bool
+    /**
+     * Checks the values of the custom data which the visitor has. Unsupported if the value of the condition is needed
+     * and it is missing or invalid.
+     */
+    private function checkTargeting(array $values): string
     {
-        if (TargetingOperator::isComparison($this->operator)) {
-            return $this->compareNumberValues($this->value, $customDataValues);
+        // Custom data without values does not match any value, so the value of the condition is not read
+        if (empty($values)) {
+            return TargetingResult::NOT_TARGETED;
         }
-        $targeting = false;
+        if (TargetingOperator::isComparison($this->operator)) {
+            return $this->checkNumberValues($values);
+        }
         switch ($this->operator) {
-            case TargetingOperator::CONTAINS:
-                $targeting = $this->checkForMatch(
-                    $customDataValues,
-                    function ($value) {
-                        return strpos($value, $this->value) !== false;
-                    }
-                );
-                break;
-            case TargetingOperator::EXACT:
-                $targeting = $this->checkForMatch(
-                    $customDataValues,
-                    function ($value) {
-                        return $value == $this->value;
-                    }
-                );
-                break;
-            case TargetingOperator::REGULAR_EXPRESSION:
-                $targeting = $this->checkForMatch(
-                    $customDataValues,
-                    function ($value) {
-                        return preg_match("/" . $this->value . "/", $value);
-                    }
-                );
-                break;
-            case TargetingOperator::IS_TRUE:
-                $targeting = $this->checkForMatch(
-                    $customDataValues,
-                    function ($value) {
-                        return $value == "true";
-                    }
-                );
-                break;
-            case TargetingOperator::IS_FALSE:
-                $targeting = $this->checkForMatch(
-                    $customDataValues,
-                    function ($value) {
-                        return $value == "false";
-                    }
-                );
-                break;
-            case TargetingOperator::AMONG_VALUES:
-                if ($this->amongValues === null) {
-                    $this->amongValues = self::parseAmongValues($this->value);
-                }
-                $targeting = $this->checkForMatch(
-                    $customDataValues,
-                    function ($value) {
-                        return in_array($value, $this->amongValues, true);
-                    }
-                );
-                break;
             case TargetingOperator::UNDEFINED:
                 // The custom data is defined, so the condition is not met
-                break;
+                return TargetingResult::NOT_TARGETED;
+            case TargetingOperator::IS_TRUE:
+            case TargetingOperator::IS_FALSE:
+                return TargetingResult::of($this->checkBooleanValues($values));
             default:
-                KameleoonLogger::error(
-                    "Unexpected comparing operation for %s condition: %s",
-                    self::TYPE,
-                    $this->operator
-                );
                 break;
         }
-        return $targeting;
+        // The other operators need the value
+        if ($this->value === null) {
+            KameleoonLogger::error("Missing value for CustomDatum");
+            return TargetingResult::UNSUPPORTED;
+        }
+        return ($this->operator === TargetingOperator::AMONG_VALUES)
+            ? $this->checkAmongValues($this->value, $values)
+            : $this->checkStringValues($this->value, $values);
     }
 
-    private function checkForMatch(array $customDataValues, callable $func): bool
+    private function checkNumberValues(array $values): string
     {
-        foreach ($customDataValues as $value) {
-            if ($func($value)) {
+        // A non-numeric value is skipped, so it does not hide the other values
+        $numbers = [];
+        foreach ($values as $value) {
+            $number = self::parseNumber($value);
+            if ($number !== null) {
+                $numbers[] = $number;
+            }
+        }
+        // Without a number the visitor does not match any value, so the value of the condition is not read
+        if (empty($numbers)) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        $conditionNumber = self::parseNumber($this->value);
+        if ($conditionNumber === null) {
+            KameleoonLogger::error("Invalid value for CustomDatum: %s", $this->value);
+            return TargetingResult::UNSUPPORTED;
+        }
+        // NaN never matches, and -0.0 is equal to 0.0
+        foreach ($numbers as $number) {
+            if (TargetingOperator::compare($this->operator, $number, $conditionNumber)) {
+                return TargetingResult::TARGETED;
+            }
+        }
+        return TargetingResult::NOT_TARGETED;
+    }
+
+    private function checkStringValues(string $conditionValue, array $values): string
+    {
+        switch ($this->operator) {
+            case TargetingOperator::EXACT:
+                return TargetingResult::of(in_array($conditionValue, $values, true));
+            case TargetingOperator::CONTAINS:
+                foreach ($values as $value) {
+                    if (StringHelper::contains($value, $conditionValue)) {
+                        return TargetingResult::TARGETED;
+                    }
+                }
+                return TargetingResult::NOT_TARGETED;
+            default:
+                return $this->valuePattern->matchesAny($values);
+        }
+    }
+
+    private function checkBooleanValues(array $values): bool
+    {
+        // The name of the operator is `TRUE` or `FALSE`
+        foreach ($values as $value) {
+            if (strcasecmp($this->operator, $value) === 0) {
                 return true;
             }
         }
         return false;
     }
 
-    private function compareNumberValues(?string $conditionValue, array $customDataValues): bool
+    private function checkAmongValues(string $conditionValues, array $values): string
     {
-        $number = self::parseNumber($conditionValue);
-        // A non-numeric value is NaN, which never matches, so it does not hide the other values
-        return $this->checkForMatch(
-            $customDataValues,
-            function ($value) use ($number) {
-                return TargetingOperator::compare($this->operator, self::parseNumber($value), $number);
+        if ($this->valueMatches === false) {
+            $this->valueMatches = JsonHelper::readStrings($conditionValues);
+            if ($this->valueMatches === null) {
+                KameleoonLogger::error("Failed to parse matches '%s' for CustomDatum", $conditionValues);
             }
-        );
-    }
-
-    private static function parseNumber($value): float
-    {
-        // floatval is not enough: it returns 0 for a non-numeric value
-        if (is_string($value)) {
-            // is_numeric accepts trailing whitespace only since PHP 8
-            $value = trim($value);
         }
-        return is_numeric($value) ? floatval($value) : NAN;
+        if ($this->valueMatches === null) {
+            return TargetingResult::UNSUPPORTED;
+        }
+        foreach ($values as $value) {
+            if (in_array($value, $this->valueMatches, true)) {
+                return TargetingResult::TARGETED;
+            }
+        }
+        return TargetingResult::NOT_TARGETED;
     }
 
-    private static function parseAmongValues(?string $value): array
+    private static function parseNumber(?string $value): ?float
     {
-        $values = json_decode($value ?? "");
-        return is_array($values) ? array_map([StringHelper::class, 'strval'], $values) : [];
+        if ($value === null) {
+            return null;
+        }
+        // is_numeric accepts trailing whitespace only since PHP 8
+        $value = trim($value);
+        if (is_numeric($value)) {
+            return (float) $value;
+        }
+        // `NaN` is a number which never matches
+        return ($value === "NaN") ? NAN : null;
     }
 }

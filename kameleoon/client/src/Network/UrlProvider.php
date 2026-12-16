@@ -8,6 +8,10 @@ use Exception;
 use Kameleoon\Helpers\SdkVersion;
 use Kameleoon\Types\RemoteVisitorDataFilter;
 
+/**
+ * Builds the URLs of the Kameleoon services. The default hosts are used until the first configuration is applied.
+ * With a network domain, every request goes to a subdomain of it.
+ */
 class UrlProvider
 {
     const TRACKING_PATH = "/visit/events";
@@ -16,22 +20,19 @@ class UrlProvider
     public const ACCESS_TOKEN_PATH = "/oauth/token";
     public const TEST_DATA_API_DOMAIN = "data.kameleoon.net";
     public const TEST_AUTOMATION_API_DOMAIN = "api.kameleoon.net";
-    public const DEFAULT_DATA_API_DOMAIN = "data.kameleoon.io";
-    public const DEFAULT_EVENTS_DOMAIN = "events.kameleoon.eu";
+    public const DEFAULT_DATA_API_DOMAIN = "eu-data.kameleoon.io";
     public const DEFAULT_CONFIGURATION_DOMAIN = "sdk-config.kameleoon.eu";
     public const DEFAULT_ACCESS_TOKEN_DOMAIN = "api.kameleoon.com";
-    const CONFIGURATION_API_URL_FORMAT = "https://%s/v3/%s";
-    const RT_CONFIGURATION_URL_FORMAT = "https://%s:8110/sse";
+    const CONFIGURATION_API_URL_FORMAT = "https://%s/v4/%s";
     const ACCESS_TOKEN_URL_FORMAT = "https://%s/oauth/token";
     const DATA_API_URL_FORMAT = "https://%s%s?%s";
 
-    private bool $isCustomDomain = false;
+    private ?string $networkDomain = null;
     private string $siteCode;
     private string $sdkSiteCodeQueryBase;
     private string $trackingQueryBase;
 
     protected string $dataApiDomain = UrlProvider::DEFAULT_DATA_API_DOMAIN;
-    private string $eventsDomain = UrlProvider::DEFAULT_EVENTS_DOMAIN;
     private string $configurationDomain = UrlProvider::DEFAULT_CONFIGURATION_DOMAIN;
     private string $accessTokenDomain = UrlProvider::DEFAULT_ACCESS_TOKEN_DOMAIN;
 
@@ -50,9 +51,8 @@ class UrlProvider
         if (empty($networkDomain)) {
             return;
         }
-        $this->isCustomDomain = true;
+        $this->networkDomain = $networkDomain;
 
-        $this->eventsDomain = "events." . $networkDomain;
         $this->configurationDomain = "sdk-config." . $networkDomain;
         $this->dataApiDomain = "data." . $networkDomain;
         $this->accessTokenDomain = "api." . $networkDomain;
@@ -68,11 +68,6 @@ class UrlProvider
         return $this->dataApiDomain;
     }
 
-    public function getEventsDomain(): string
-    {
-        return $this->eventsDomain;
-    }
-
     public function getConfigurationDomain(): string
     {
         return $this->configurationDomain;
@@ -83,15 +78,20 @@ class UrlProvider
         return $this->accessTokenDomain;
     }
 
-    public function applyDataApiDomain(?string $dataApiDomain): void
+    /**
+     * Applies the hosts of a new configuration; the SDK does not stream, so the streaming host is not used. With a
+     * network domain, the access token host stays on it, and only the first label of the Data API host is taken:
+     * `eu-data.kameleoon.io` becomes `eu-data.<networkDomain>`.
+     */
+    public function applyApiHosts(string $dataApiHost, string $accessTokenHost): void
     {
-        if (!empty($dataApiDomain)) {
-            if ($this->isCustomDomain) {
-                $subDomain = strstr($dataApiDomain, '.', true);
-                $this->dataApiDomain = preg_replace('/^[^.]+/', $subDomain, $this->dataApiDomain);
-            } else {
-                $this->dataApiDomain = $dataApiDomain;
-            }
+        if ($this->networkDomain === null) {
+            $this->dataApiDomain = $dataApiHost;
+            $this->accessTokenDomain = $accessTokenHost;
+        } else {
+            $labelEnd = strpos($dataApiHost, '.');
+            $label = ($labelEnd !== false) ? substr($dataApiHost, 0, $labelEnd) : $dataApiHost;
+            $this->dataApiDomain = $label . "." . $this->networkDomain;
         }
     }
 
@@ -183,12 +183,6 @@ class UrlProvider
             $url .= "?$query";
         }
         return $url;
-    }
-
-    public function makeRealTimeUrl(): string
-    {
-        $qp = new QueryParam(QueryParams::SITE_CODE, $this->siteCode);
-        return sprintf(self::RT_CONFIGURATION_URL_FORMAT . "?%s", $this->eventsDomain, $qp);
     }
 
     public function makeAccessTokenUrl(): string

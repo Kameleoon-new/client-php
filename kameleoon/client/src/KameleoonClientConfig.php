@@ -15,7 +15,7 @@ class KameleoonClientConfig
     const DEFAULT_TIMEOUT_MILLISECONDS = 10_000;
     const SECONDS_IN_MINUTE = 60;
     const DEFAULT_REFRESH_INTERVAL_MINUTES = 60;
-    const REQUEST_BODY_SIZE_LIMIT = 2560 * 1024; // 2.5 * 1024^2 bytes
+    const REQUEST_BODY_SIZE_LIMIT = 2048 * 1024; // 2 * 1024^2 bytes
 
     private string $clientId;
     private string $clientSecret;

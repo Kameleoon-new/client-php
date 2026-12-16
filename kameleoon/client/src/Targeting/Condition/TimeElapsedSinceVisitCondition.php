@@ -4,35 +4,38 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-use Kameleoon\Data\VisitorVisits;
+use Kameleoon\Helpers\JsonHelper;
 use Kameleoon\Helpers\TimeHelper;
+use Kameleoon\Targeting\TargetingData;
+use Kameleoon\Targeting\TargetingResult;
 
-class TimeElapsedSinceVisitCondition extends NumberCondition
+final class TimeElapsedSinceVisitCondition extends NumberCondition
 {
     const FIRST_VISIT_TYPE = "FIRST_VISIT";
     const LAST_VISIT_TYPE = "LAST_VISIT";
 
     private bool $isFirstVisit;
 
-    public function __construct($conditionData)
+    public function __construct(bool $isFirstVisit, object $json)
     {
-        parent::__construct($conditionData, $conditionData->countInMillis ?? null);
-        $this->isFirstVisit = $this->getType() == self::FIRST_VISIT_TYPE;
+        parent::__construct($json, JsonHelper::getULong($json, "countInMillis"));
+        $this->isFirstVisit = $isFirstVisit;
     }
 
-    public function check($data): bool
+    public function check(TargetingData $data): string
     {
-        $visitorVisits = null;
-        if (VisitorVisits::tryGetVisitorVisits($data, $visitorVisits) && ($this->conditionValue !== null)) {
-            $prevVisits = $visitorVisits->getPrevVisits();
-            if (empty($prevVisits)) {
-                return false;
-            }
-            $now = TimeHelper::nowInMilliseconds();
-            $visitIndex = $this->isFirstVisit ? count($prevVisits) - 1 : 0;
-            $visitTimestamp = $prevVisits[$visitIndex]->getTimeStarted();
-            return $this->checkTargeting($now - $visitTimestamp);
+        $visitorVisits = $data->getVisitor()->getVisitorVisits();
+        if ($visitorVisits === null) {
+            return TargetingResult::NOT_TARGETED;
         }
-        return false;
+        $prevVisits = $visitorVisits->getPrevVisits();
+        $prevVisitCount = count($prevVisits);
+        if ($prevVisitCount === 0) {
+            return TargetingResult::NOT_TARGETED;
+        }
+        $now = TimeHelper::nowInMilliseconds();
+        $visit = $prevVisits[$this->isFirstVisit ? $prevVisitCount - 1 : 0];
+        $millisSinceVisit = max(0, $now - $visit->getTimeStarted());
+        return TargetingResult::of($this->checkTargeting($millisSinceVisit));
     }
 }

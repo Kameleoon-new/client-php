@@ -1,65 +1,44 @@
 <?php
+
+declare(strict_types=1);
+
 namespace Kameleoon\Targeting;
 
-class TargetingTree
+use Kameleoon\Logging\KameleoonLogger;
+
+final class TargetingTree
 {
-    // true = OR operation, false = AND operation, ignored if targetingCondition is null and ought to be null if targetingCondition is not null
-    private $orOperator;
+    // null if the segment has no tree
+    private ?TargetingTreeNode $root;
 
-    // ignored if targetingCondition is not null and ought to be null if targetingCondition is not null
-    private $leftChild;
-
-    // ignored if targetingCondition is not null and ought to be null if targetingCondition is not null
-    private $rightChild;
-
-    // non null means this tree if a leaf
-    private $targetingCondition;
-
-    public function __construct($orOperator = null, $leftChild = null, $rightChild = null, $targetingCondition = null)
+    private function __construct(?TargetingTreeNode $root)
     {
-        $this->orOperator = $orOperator;
-        $this->leftChild = $leftChild;
-        $this->rightChild = $rightChild;
-        $this->targetingCondition = $targetingCondition;
+        $this->root = $root;
     }
 
-    public function getOrOperator()
+    /**
+     * A null tree is the same as no segment: it targets every visitor.
+     *
+     * @param mixed $conditionTree a decoded JSON value
+     */
+    public static function fromJson(int $segmentId, $conditionTree): TargetingTree
     {
-        return $this->orOperator;
+        if ($conditionTree === null) {
+            KameleoonLogger::info("Segment %s has no targeting tree: it targets every visitor", $segmentId);
+            return new TargetingTree(null);
+        }
+        return new TargetingTree(TargetingTreeNode::fromJson($conditionTree, $segmentId));
     }
 
-    public function setOrOperator($orOperator)
+    /**
+     * Only a targeted result is a match. An unsupported result is kept, as it is not inverted by a segment condition
+     * which refers to this tree.
+     */
+    public function check(TargetingData $data): string
     {
-        $this->orOperator = $orOperator;
-    }
-
-    public function getLeftChild()
-    {
-        return $this->leftChild;
-    }
-
-    public function setLeftChild($leftChild)
-    {
-        $this->leftChild = $leftChild;
-    }
-
-    public function getRightChild()
-    {
-        return $this->rightChild;
-    }
-
-    public function setRightChild($rightChild)
-    {
-        $this->rightChild = $rightChild;
-    }
-
-    public function getTargetingCondition()
-    {
-        return $this->targetingCondition;
-    }
-
-    public function setTargetingCondition($targetingCondition)
-    {
-        $this->targetingCondition = $targetingCondition;
+        KameleoonLogger::debug("CALL: TargetingTree->check(data)");
+        $result = ($this->root !== null) ? $this->root->check($data) : TargetingResult::TARGETED;
+        KameleoonLogger::debug("RETURN: TargetingTree->check(data) -> (result: %s)", $result);
+        return $result;
     }
 }

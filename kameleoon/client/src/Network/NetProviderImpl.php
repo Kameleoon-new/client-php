@@ -12,7 +12,7 @@ use Throwable;
 
 class NetProviderImpl implements NetProvider
 {
-    const ASYNC_REQUEST_BODY_SIZE_LIMIT = 2560 * 1024; // 2.5 * 1024^2 bytes
+    const ASYNC_REQUEST_BODY_SIZE_LIMIT = 2048 * 1024; // 2 * 1024^2 bytes
 
     private string $siteCode;
     private string $kameleoonWorkDir;

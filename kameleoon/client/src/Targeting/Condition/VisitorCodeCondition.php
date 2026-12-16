@@ -4,12 +4,20 @@ declare(strict_types=1);
 
 namespace Kameleoon\Targeting\Condition;
 
-class VisitorCodeCondition extends StringValueCondition
+use Kameleoon\Helpers\JsonHelper;
+use Kameleoon\Targeting\TargetingData;
+
+final class VisitorCodeCondition extends StringValueCondition
 {
     const TYPE = "VISITOR_CODE";
 
-    public function __construct($conditionData)
+    public function __construct(object $json)
     {
-        parent::__construct($conditionData, $conditionData->visitorCode);
+        parent::__construct($json, JsonHelper::getString($json, "visitorCode"));
+    }
+
+    public function check(TargetingData $data): string
+    {
+        return $this->checkTargeting($data->getVisitorCode());
     }
 }

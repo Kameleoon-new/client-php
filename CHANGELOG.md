@@ -1,6 +1,20 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## 4.28.0 - 2026-12-16
+### Features
+* Reduced the default and maximum value of the [`requestBodySizeLimitBytes`](https://developers.kameleoon.com/feature-management-and-experimentation/web-sdks/php-sdk/#additional-configuration) (`request_body_size_limit_bytes`) configuration parameter from 2.5 MB to 2 MB.
+* Switched to version 4 of the SDK configuration, where the targeting conditions of a segment form a tree of nested `AND` / `OR` groups. Only a configuration of API version 4 is used (`apiVersion` 4.0 or later, but earlier than 5.0), so a configuration file saved by a previous version of the SDK is overwritten by the downloaded configuration.
+* The Cookie targeting condition now supports the "without taking the name into account" operator.
+### Bug fixes
+* Fixed an issue where an excluded targeting condition was met when its type was unknown to the SDK or its parameters were invalid (for example, an operator unknown to the SDK). Such a condition is now never met.
+* Fixed an issue where an excluded targeting condition was met when the SDK could not evaluate it. This applies to a condition with an invalid value (for example, an invalid regular expression), and to a condition that refers to a segment or a feature flag that cannot itself be evaluated. Such a condition is now not met when the value or the reference is needed for the visitor.
+* Fixed an issue where a targeting condition with a regular expression containing `/` was never met.
+* Fixed an issue where an excluded targeting condition was met when its regular expression failed during matching (for example, at the PCRE backtracking limit). Such a condition is now not met.
+* Fixed an issue where the "exact" operator of the Custom data and Cookie targeting conditions matched a different value that reads as the same number (for example, `001` and `1`). The values are now compared as strings.
+* The "is true" and "is false" operators of the Custom data targeting condition now ignore the letter case of a value (for example, `TRUE`).
+* Fixed an issue where a custom logger set with `KameleoonLogger::setLogger` was replaced by the default logger when the first message was logged or when the log level was set afterwards.
+
 ## 4.27.0 - 2026-11-23
 ### Features
 * Added the "greater than or equal to" (`>=`) and "less than or equal to" (`<=`) operators to the following targeting conditions:

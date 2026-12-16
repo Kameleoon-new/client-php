@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace Kameleoon\Configuration;
 
-use Exception;
+use Kameleoon\Exception\DataFileInvalid;
 use Kameleoon\Exception\FeatureEnvironmentDisabled;
 use Kameleoon\Exception\FeatureNotFound;
+use Kameleoon\Helpers\SemVersion;
 use Kameleoon\Logging\KameleoonLogger;
 use Kameleoon\Targeting\TargetingSegment;
-use Throwable;
 
 class DataFile
 {
+    // `major`, `minor`, `patch`. A configuration of an earlier API version cannot be evaluated, and one of a later
+    // major version may be incompatible
+    private const MIN_API_VERSION = [4, 0, 0];
+
     private ?string $lastModified;
     private int $dateModified;
     private array $featureFlags;
@@ -24,11 +28,14 @@ class DataFile
     private array $audienceTrackingSegments;
     private array $featureFlagById;
     private array $ruleInfoByExpId;
-    private array $variationById;
     private CustomDataInfo $customDataInfo;
     private array $experimentIdsWithJsCssVariable;
     private ?Experiment $holdout;
 
+    /**
+     * @throws DataFileInvalid if the API version is not supported, as for a data file saved by an SDK version working
+     * with an earlier API version, which has no `apiVersion`
+     */
     public function __construct(object $jsonDataFile, ?string $environment = null)
     {
         KameleoonLogger::debug(
@@ -36,12 +43,13 @@ class DataFile
             $jsonDataFile,
             $environment
         );
+        self::checkApiVersion($jsonDataFile);
         $this->environment = $environment;
         $this->lastModified = self::readLastModified($jsonDataFile);
         $this->dateModified = self::readDateModified($jsonDataFile);
         [$this->segments, $this->audienceTrackingSegments] = self::parseSegments($jsonDataFile);
         $this->customDataInfo = new CustomDataInfo($jsonDataFile->customData ?? null);
-        $this->featureFlags = self::parseFeatureFlags($jsonDataFile, $this->segments, $this->customDataInfo);
+        $this->featureFlags = self::parseFeatureFlags($jsonDataFile, $this->customDataInfo);
         $this->meGroups = self::makeMEGroups($this->featureFlags);
         $this->settings = new Settings($jsonDataFile);
         $this->holdout = is_object($jsonDataFile->holdout ?? null) ? new Experiment($jsonDataFile->holdout) : null;
@@ -135,27 +143,33 @@ class DataFile
         return $ruleInfo;
     }
 
-    public function getVariation(int $variationId): ?VariationByExposition
-    {
-        KameleoonLogger::debug("CALL: DataFile->getVariation(variationId: %s)", $variationId);
-        if (!isset($this->variationById)) {
-            $this->variationById = $this->collectVariationById();
-        }
-        $variation = $this->variationById[$variationId] ?? null;
-        KameleoonLogger::debug(
-            "RETURN: DataFile->getVariation(variationId: %s) -> (featureFlag: %s)",
-            $variationId,
-            $variation
-        );
-        return $variation;
-    }
-
     public function hasExperimentJsCssVariable(int $experimentId): bool
     {
         if (!isset($this->experimentIdsWithJsCssVariable)) {
             $this->experimentIdsWithJsCssVariable = $this->collectExperimentIdsWithJsCssVariable();
         }
         return array_key_exists($experimentId, $this->experimentIdsWithJsCssVariable);
+    }
+
+    public static function isApiVersionSupported(SemVersion $apiVersion, SemVersion $minApiVersion): bool
+    {
+        return ($apiVersion->major === $minApiVersion->major) && ($apiVersion->compareTo($minApiVersion) >= 0);
+    }
+
+    private static function checkApiVersion(object $json): void
+    {
+        $rawApiVersion = $json->apiVersion ?? null;
+        // An API version of another JSON type is not read
+        $apiVersion = is_string($rawApiVersion) ? SemVersion::tryParse($rawApiVersion) : null;
+        $minApiVersion = new SemVersion(...self::MIN_API_VERSION);
+        if (($apiVersion === null) || !self::isApiVersionSupported($apiVersion, $minApiVersion)) {
+            throw new DataFileInvalid(sprintf(
+                "Unsupported data file API version %s, >= %s and < %d.0.0 is expected",
+                json_encode($rawApiVersion),
+                implode(".", self::MIN_API_VERSION),
+                $minApiVersion->major + 1
+            ));
+        }
     }
 
     private static function readLastModified($json): ?string
@@ -174,34 +188,21 @@ class DataFile
     {
         $segments = [];
         $audienceTrackingSegments = [];
-        try {
-            foreach ($json->segments as $obj) {
-                $segmentId = $obj->id ?? null;
-                if ($segmentId !== null) {
-                    $segment = new TargetingSegment($obj);
-                    $segments[$segmentId] = $segment;
-                    if ($obj->audienceTracking ?? false) {
-                        $audienceTrackingSegments[] = $segment;
-                    }
-                }
+        foreach ($json->segments ?? [] as $obj) {
+            $segment = TargetingSegment::fromJson($obj);
+            $segments[$segment->getId()] = $segment;
+            if ($segment->getAudienceTracking()) {
+                $audienceTrackingSegments[] = $segment;
             }
-        } catch (Exception $e) {
-            KameleoonLogger::error("Failed to parse segments in configuration: " . $e->getMessage());
-            return [[], []];
         }
         return [$segments, $audienceTrackingSegments];
     }
 
-    private static function parseFeatureFlags($json, array $segments, CustomDataInfo $cdi): array
+    private static function parseFeatureFlags($json, CustomDataInfo $cdi): array
     {
         $ffs = [];
-        try {
-            foreach ($json->featureFlags as $obj) {
-                $ffs[$obj->featureKey] = new FeatureFlag($obj, $segments, $cdi);
-            }
-        } catch (Throwable $e) {
-            KameleoonLogger::error("Failed to parse feature flags in configuration: " . $e->getMessage());
-            return [];
+        foreach ($json->featureFlags as $obj) {
+            $ffs[$obj->featureKey] = new FeatureFlag($obj, $cdi);
         }
         return $ffs;
     }
@@ -277,19 +278,6 @@ class DataFile
             }
         }
         return $ruleInfoByExpId;
-    }
-
-    private function collectVariationById(): array
-    {
-        $variationById = [];
-        foreach ($this->featureFlags as $ffKey => $ff) {
-            foreach ($ff->rules as $ruleKey => $rule) {
-                foreach ($rule->experiment->variationsByExposition as $varKey => $variation) {
-                    $variationById[$variation->variationId] = $variation;
-                }
-            }
-        }
-        return $variationById;
     }
 
     private function collectExperimentIdsWithJsCssVariable(): array
